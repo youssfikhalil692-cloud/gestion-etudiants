@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<con:soapui-project xmlns:con="http://eviware.com/soapui/config"
+                    name="Gestion Etudiants API"
+                    soapui-version="5.7.2"
+                    abortOnError="false"
+                    runType="SEQUENTIAL">
+  <con:settings/>
+  <con:properties>
+    <con:property>
+      <con:name>baseUrl</con:name>
+      <con:value>http://localhost:5000</con:value>
+    </con:property>
+  </con:properties>
+  <con:testSuite id="GestionEtudiantsApiSuite" name="Gestion Etudiants API">
+    <con:settings/>
+    <con:runType>SEQUENTIAL</con:runType>
+    <con:testCase id="ApiWorkflow" name="API workflow and validation"
+                  failOnError="true" failTestCaseOnErrors="true"
+                  keepSession="false" keepStepResults="true">
+      <con:settings/>
+      <con:testStep type="groovy" name="Verify REST API" id="VerifyRestApi">
+        <con:settings/>
+        <con:config>
+          <script><![CDATA[
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
+def baseUrl = context.expand('${#Project#baseUrl}').replaceAll('/+$', '')
+assert baseUrl : 'Set the SoapUI project property baseUrl before running this test.'
+
+def callApi = { method, path, payload ->
+    def connection = new URL("${baseUrl}${path}").openConnection()
+    connection.requestMethod = method
+    connection.connectTimeout = 5000
+    connection.readTimeout = 5000
+    connection.setRequestProperty('Accept', 'application/json')
+
+    if (payload != null) {
+        connection.doOutput = true
+        connection.setRequestProperty('Content-Type', 'application/json')
+        connection.outputStream.withWriter('UTF-8') { writer ->
+            writer << JsonOutput.toJson(payload)
+        }
+    }
+
+    def status = connection.responseCode
+    def responseStream = status >= 400 ? connection.errorStream : connection.inputStream
+    def responseText = responseStream == null ? '' : responseStream.getText('UTF-8')
+    connection.disconnect()
+
+    [
+        status: status,
+        body: responseText ? new JsonSlurper().parseText(responseText) : null
+    ]
+}
+
+def expectStatus = { response, expected, label ->
+    assert response.status == expected :
+        "${label}: expected HTTP ${expected}, got HTTP ${response.status}; response=${response.body}"
+}
+
+['etudiants', 'matieres', 'enseignants'].each { collection ->
+    def response = callApi('GET', "/${collection}", null)
+    expectStatus(response, 200, "GET /${collection}")
+    assert response.body instanceof List : "GET /${collection} must return a JSON array"
+}
+
+def suffix = System.currentTimeMillis()
+def studentEmail = "soapui-${suffix}@example.test"
+def studentResponse = callApi('POST', '/etudiants', [
+    nom: 'SoapUI',
+    prenom: 'Test',
+    classe: 'QA-1',
+    email: studentEmail
+])
+expectStatus(studentResponse, 201, 'Create student')
+def student = studentResponse.body.data
+assert student.id != null && student.email == studentEmail : 'Student response must include its id and email'
+
+def subjectResponse = callApi('POST', '/matieres', [
+    intitule: "SoapUI Subject ${suffix}",
+    coefficient: 2
+])
+expectStatus(subjectResponse, 201, 'Create subject')
+def subject = subjectResponse.body.data
+assert subject.id != null && subject.coefficient == 2 : 'Subject response must include its id and coefficient'
+
+def teacherResponse = callApi('POST', '/enseignants', [
+    nom: 'SoapUI',
+    prenom: 'Teacher',
+    departement: 'QA',
+    email: "soapui-teacher-${suffix}@example.test",
+    matiere: subject.intitule
+])
+expectStatus(teacherResponse, 201, 'Create teacher')
+def teacher = teacherResponse.body.data
+assert teacher.id != null && teacher.matiere == subject.intitule : 'Teacher response must include its id and subject'
+
+def updateResponse = callApi('PUT', "/etudiants/${student.id}", [
+    prenom: 'Updated'
+])
+expectStatus(updateResponse, 200, 'Update student')
+assert updateResponse.body.data.prenom == 'Updated' : 'Student update must be returned in the response'
+
+def listResponse = callApi('GET', '/etudiants', null)
+expectStatus(listResponse, 200, 'List students after create')
+assert listResponse.body.any { it.id == student.id && it.prenom == 'Updated' } :
+    'Updated student must appear in the collection'
+
+def invalidStudent = callApi('POST', '/etudiants', [nom: 'Incomplete'])
+expectStatus(invalidStudent, 400, 'Reject incomplete student')
+
+def invalidSubject = callApi('POST', '/matieres', [intitule: 'Incomplete'])
+expectStatus(invalidSubject, 400, 'Reject subject without coefficient')
+
+def invalidNote = callApi('POST', '/notes', [
+    idEtudiant: student.id,
+    idMatiere: subject.id,
+    valeur: 21,
+    type: 'DS'
+])
+expectStatus(invalidNote, 400, 'Reject grade outside 0-20')
+
+def noteResponse = callApi('POST', '/notes', [
+    idEtudiant: student.id,
+    idMatiere: subject.id,
+    valeur: 18,
+    type: 'DS'
+])
+expectStatus(noteResponse, 201, 'Create grade')
+assert noteResponse.body.data.valeur == 18 : 'Created grade must be returned'
+
+def averageResponse = callApi('GET', "/etudiants/${student.id}/moyenne", null)
+expectStatus(averageResponse, 200, 'Calculate student average')
+assert averageResponse.body.moyenne == '18.00' : 'Average must apply the subject coefficient'
+assert averageResponse.body.mention == 'Très Bien' && averageResponse.body.statut == 'Admis' :
+    'Average response must include the expected mention and status'
+
+expectStatus(callApi('PUT', "/enseignants/${teacher.id}", [departement: 'QA Updated']), 200, 'Update teacher')
+expectStatus(callApi('DELETE', "/enseignants/${teacher.id}", null), 200, 'Delete teacher')
+expectStatus(callApi('DELETE', "/etudiants/${student.id}", null), 200, 'Delete student')
+expectStatus(callApi('DELETE', "/matieres/${subject.id}", null), 200, 'Delete subject')
+
+def finalStudents = callApi('GET', '/etudiants', null)
+expectStatus(finalStudents, 200, 'Verify student cleanup')
+assert !finalStudents.body.any { it.id == student.id } : 'Deleted test student must not remain in the collection'
+          ]]></script>
+        </con:config>
+      </con:testStep>
+      <con:properties/>
+    </con:testCase>
+    <con:properties/>
+  </con:testSuite>
+</con:soapui-project>
