@@ -1,0 +1,28 @@
+.app-page-card,
+section {
+  background: linear-gradient(145deg, #ffffff 0%, #f5f9ff 65%, #eef2ff 100%) !important;
+  border-color: #c7d2fe !important;
+}
+
+table th {
+  background: linear-gradient(90deg, #1d4ed8 0%, #4f46e5 100%) !important;
+  color: #ffffff !important;
+  white-space: nowrap;
+}
+
+table tbody tr:nth-child(odd) {
+  background-color: #f8fbff !important;
+}
+
+table tbody tr:nth-child(even) {
+  background-color: #eef2ff !important;
+}
+
+table tbody tr:hover {
+  background-color: #dbeafe !important;
+}
+
+table td,
+table th {
+  vertical-align: middle;
+}
